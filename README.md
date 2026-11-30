@@ -25,6 +25,14 @@ Reference: [MikoPBX docs — FMC devices (RU)](https://docs.mikopbx.com/mikopbx/
 - MCN FMC SIM trunk credentials
 - Employee mobile numbers stored in user profiles in international format `+7...`
 
+### Preparing the trunk in the MCN account
+Account: https://base.mcn.ru/auth/login
+1) "Телефония" (Telephony) → "SIP-транки" (SIP trunks): create a trunk if none exists and click "Сгенерировать" (Generate) to get the login, password and server address `siptrunk.mcn.ru`. Enter them under "Incoming calls" in the module.
+2) "Перейти в номера" (Go to numbers) → "Добавить телефонные номера" (Add phone numbers): attach the FMC SIM numbers to the trunk and save.
+3) "Услуги" (Services) → "SIP-транк": https://services.mcn.ru/services/app/administrationv2/siptrunk — set "Канальность транка" (trunk channels; default 1, see below).
+
+Screenshots are in the [docs (RU)](https://docs.mikopbx.com/mikopbx/modules/miko/podklyuchenie-fms-ustroistv).
+
 ### Setup
 1) In each employee card, set the mobile number with `+7` and on the Routing tab disable call forwarding to mobile.
 2) Open module settings "FMC Device Connection":
