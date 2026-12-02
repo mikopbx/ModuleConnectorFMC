@@ -350,7 +350,9 @@ class ConnectorFMCConf extends ConfigClass
     public function createCronTasks(array &$tasks): void
     {
         $phpPath    = Util::which('php');
-        $tasks[]    = "0 1 * * * $phpPath $this->moduleDir/bin/rotate-logs.php > /dev/null 2>&1".PHP_EOL;
+        // Почасовая, как у ядра: size 10M проверяется только в момент запуска logrotate,
+        // суточный запуск оставлял росту лога неограниченное окно между 01:00 и 01:00.
+        $tasks[]    = "0 * * * * $phpPath $this->moduleDir/bin/rotate-logs.php > /dev/null 2>&1".PHP_EOL;
         $tasks[]    = "*/1 * * * * $phpPath $this->moduleDir/bin/init-asterisk.php > /dev/null 2>&1".PHP_EOL;
     }
 
