@@ -45,7 +45,7 @@ class ApiController extends ModulesControllerBase
                     ];
                     $am->sendRequest('Redirect',$commandParams);
                 }
-                unlink($call);
+                unlink($callDataFile);
             }
         }
         $this->response->sendRaw();

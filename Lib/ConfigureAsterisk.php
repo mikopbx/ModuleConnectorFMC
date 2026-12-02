@@ -97,7 +97,7 @@ class ConfigureAsterisk
                         shell_exec("$this->cmdAsterisk -C '$this->asteriskConfPath' -rx 'manager reload'");
                         break;
                     case self::RTP_CONF_NAME:
-                        shell_exec("$this->cmdAsterisk -C '$this->asteriskConfPath' -rx 'module reload res_rtp_asterisk.so");
+                        shell_exec("$this->cmdAsterisk -C '$this->asteriskConfPath' -rx 'module reload res_rtp_asterisk.so'");
                         break;
                     case self::PJSIP_CONF_NAME:
                         shell_exec("$this->cmdAsterisk -C '$this->asteriskConfPath' -rx 'module reload res_pjsip.so'");
