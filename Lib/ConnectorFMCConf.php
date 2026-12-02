@@ -257,6 +257,15 @@ class ConnectorFMCConf extends ConfigClass
     }
 
     /**
+     * Path to the asterisk.conf of the dedicated (second) Asterisk instance.
+     * Must be passed via -C, otherwise the CLI addresses the main PBX Asterisk.
+     */
+    public static function getAsteriskConfPath():string
+    {
+        return dirname(__DIR__).'/Calls/asterisk/asterisk.conf';
+    }
+
+    /**
      * Rotates the specified PBX log file.
      * @param string $fileName The name of the log file to rotate.
      */
@@ -268,8 +277,10 @@ class ConnectorFMCConf extends ConfigClass
             return;
         }
         $max_size    = 10;
-        $log_dir     = self::getLogDir();
-        $text_config = "$log_dir$fileName {
+        // astlogdir выделенного Asterisk = LOG_DIR/logs (см. Calls/templates/asterisk-pattern.conf).
+        $logFile     = self::getLogDir() . '/logs/' . $fileName;
+        $astConfPath = self::getAsteriskConfPath();
+        $text_config = "$logFile {
     nocreate
     nocopytruncate
     delaycompress
@@ -280,7 +291,7 @@ class ConnectorFMCConf extends ConfigClass
     missingok
     noolddir
     postrotate
-        $asteriskPath -rx 'logger reload' > /dev/null 2> /dev/null
+        $asteriskPath -C '$astConfPath' -rx 'logger reload' > /dev/null 2> /dev/null
     endscript
 }";
         $varEtcDir  = $di->getShared('config')->path('core.varEtcDir');
@@ -289,7 +300,7 @@ class ConnectorFMCConf extends ConfigClass
         $mb10 = $max_size * 1024 * 1024;
 
         $options = '';
-        if (Util::mFileSize("$log_dir/$fileName") > $mb10) {
+        if (Util::mFileSize($logFile) > $mb10) {
             $options = '-f';
         }
         $logrotatePath = Util::which('logrotate');
