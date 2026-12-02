@@ -13,8 +13,10 @@ use MikoPBX\Common\Models\PbxSettings;
 use MikoPBX\Common\Models\PbxSettingsConstants;
 use MikoPBX\Common\Models\Sip;
 use MikoPBX\Core\System\Directories;
+use MikoPBX\Core\System\LogRotate;
 use MikoPBX\Core\System\PBX;
 use MikoPBX\Core\System\Processes;
+use MikoPBX\Core\System\SystemMessages;
 use MikoPBX\Core\System\Util;
 use MikoPBX\Modules\Config\ConfigClass;
 use Modules\ModuleConnectorFMC\Lib\RestAPI\Controllers\ApiController;
@@ -24,6 +26,7 @@ use Modules\ModuleConnectorFMC\Models\TrunksFMC;
 
 class ConnectorFMCConf extends ConfigClass
 {
+    private const SYSLOG_TAG = 'ModuleConnectorFMC';
 
     /**
      * Receive information about mikopbx main database changes
@@ -241,6 +244,15 @@ class ConnectorFMCConf extends ConfigClass
         return Directories::getDir(Directories::CORE_LOGS_DIR) . '/ModuleConnectorFMC';
     }
 
+    /**
+     * astlogdir of the dedicated Asterisk. Single source of truth: it is substituted
+     * into Calls/templates/asterisk-pattern.conf and used to find the log to rotate.
+     */
+    public static function getAsteriskLogDir():string
+    {
+        return self::getLogDir() . '/logs';
+    }
+
     public static function getCallDir():string
     {
         return dirname(__DIR__).'/db/CALL_DATA';
@@ -271,40 +283,65 @@ class ConnectorFMCConf extends ConfigClass
      */
     public static function rotatePbxLog(string $fileName = 'full'): void
     {
-        $di           = MikoPBXVersion::getDefaultDi();
-        $asteriskPath = Util::which('asterisk');
+        $di = MikoPBXVersion::getDefaultDi();
         if ($di === null) {
             return;
         }
-        $max_size    = 10;
-        // astlogdir выделенного Asterisk = LOG_DIR/logs (см. Calls/templates/asterisk-pattern.conf).
-        $logFile     = self::getLogDir() . '/logs/' . $fileName;
         $astConfPath = self::getAsteriskConfPath();
-        $text_config = "$logFile {
+        // Without a readable -C file Asterisk does not exit: it prints a warning to stderr and
+        // falls back to the built-in paths, whose astrundir is the MAIN PBX Asterisk one. The
+        // reload would then reopen the main instance's logs while the dedicated one keeps
+        // writing to the rotated inode, and that file is never rotated again. Skip instead.
+        if (!is_readable($astConfPath)) {
+            SystemMessages::sysLogMsg(
+                self::SYSLOG_TAG,
+                "Skipped log rotation: $astConfPath is not readable",
+                LOG_WARNING
+            );
+            return;
+        }
+
+        $asteriskPath = Util::which('asterisk');
+        $loggerPath   = Util::which('logger');
+        $logFile      = self::getAsteriskLogDir() . '/' . $fileName;
+        // Without the reload the dedicated Asterisk keeps writing to the rotated file (nocreate).
+        $reloadFailed = $loggerPath . ' -t ' . self::SYSLOG_TAG . ' '
+            . escapeshellarg("asterisk logger reload failed after rotating $logFile");
+        $text_config = "\"$logFile\" {
     nocreate
     nocopytruncate
+    compress
     delaycompress
-    nomissingok
     start 0
     rotate 3
-    size {$max_size}M
+    size 10M
     missingok
     noolddir
     postrotate
-        $asteriskPath -C '$astConfPath' -rx 'logger reload' > /dev/null 2> /dev/null
+        $asteriskPath -C '$astConfPath' -rx 'logger reload' > /dev/null 2> /dev/null || $reloadFailed
     endscript
 }";
-        $varEtcDir  = $di->getShared('config')->path('core.varEtcDir');
-        $path_conf   = $varEtcDir . '/ModuleConnectorFMC_' . $fileName . '.conf';
+        $varEtcDir = $di->getShared('config')->path('core.varEtcDir');
+        $path_conf = $varEtcDir . '/ModuleConnectorFMC_' . $fileName . '.conf';
         file_put_contents($path_conf, $text_config);
-        $mb10 = $max_size * 1024 * 1024;
 
-        $options = '';
-        if (Util::mFileSize($logFile) > $mb10) {
-            $options = '-f';
+        // Rotation by size needs no -f: logrotate rotates a file over its `size` on every run.
+        if (class_exists(LogRotate::class)) {
+            // Core since 2026-11-03: a state file of its own (#1375) and errors to syslog.
+            LogRotate::runInBackground($path_conf);
+            return;
         }
+
+        // Older core: same two properties, spelled out here.
+        $statePath     = $varEtcDir . '/ModuleConnectorFMC_' . $fileName . '.status';
         $logrotatePath = Util::which('logrotate');
-        Processes::mwExecBg("$logrotatePath $options '$path_conf' > /dev/null 2> /dev/null");
+        $sh            = Util::which('sh');
+        $command       = 'out=$(' . $logrotatePath . ' -s ' . escapeshellarg($statePath) . ' '
+            . escapeshellarg($path_conf) . ' 2>&1); rc=$?; '
+            . 'if [ "$rc" -ne 0 ] || [ -n "$out" ]; then '
+            . $loggerPath . ' -t ' . self::SYSLOG_TAG . ' '
+            . escapeshellarg("logrotate $path_conf exited with code ") . '"$rc: $out"; fi';
+        Processes::mwExecBg("$sh -c " . escapeshellarg($command));
     }
 
     /**

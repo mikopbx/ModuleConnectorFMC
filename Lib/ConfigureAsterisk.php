@@ -58,7 +58,7 @@ class ConfigureAsterisk
 
         $this->agiDir = dirname(__DIR__).'/agi-bin';
         $this->dirName = dirname(__DIR__).'/Calls';
-        $this->asteriskConfPath    = "$this->dirName/asterisk/asterisk.conf";
+        $this->asteriskConfPath    = ConnectorFMCConf::getAsteriskConfPath();
         $this->cmdAsterisk = Util::which('asterisk');
         $this->sipPort  = PbxSettings::getValueByKey(PbxSettingsConstants::SIP_PORT);
         $this->providers= TrunksFMC::find(['columns' => 'incomingEndpointHost AS host,incomingEndpointPort AS port,incomingEndpointSecret AS secret,incomingEndpointLogin AS endpoint,extensions,providerType'])->toArray();
@@ -274,7 +274,7 @@ class ConfigureAsterisk
     private function makeAstConf():void
     {
         $asteriskConfPattern = file_get_contents($this->dirName.'/templates/asterisk-pattern.conf');
-        $logDir = ConnectorFMCConf::getLogDir();
+        $logDir = ConnectorFMCConf::getAsteriskLogDir();
         Util::mwMkdir($logDir);
         $asteriskConf        = str_replace(array('LOG_DIR', 'PATH'), array($logDir, $this->dirName), $asteriskConfPattern);
         $this->configFileData[self::ASTERISK_CONF_NAME] = $asteriskConf;
