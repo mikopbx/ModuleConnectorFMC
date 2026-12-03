@@ -30,9 +30,16 @@ $data = [
     'id'        => $agi->get_variable('CHANNEL(linkedid)',true),
     'SRC_CID'   => $agi->get_variable('SRC_CID',true),
     'SRC_DST'   => $agi->get_variable('SRC_DST',true),
+    'VI_CALL_ID'=> $agi->get_variable('VI_CALL_ID',true),
     'TIME'      => time()
 ];
-unlink(ConnectorFMCConf::getCallDir()."/{$data['id']}");
+// save-state.php names the file by VI_CALL_ID; unlinking the linkedid name never matched
+// anything and raised a warning on every call. This runs from the h extensions, i.e. at
+// teardown, long after the REST callback has bridged the legs.
+$stateFile = ConnectorFMCConf::getCallDataFile((string)$data['VI_CALL_ID']);
+if ($stateFile !== null && is_file($stateFile)) {
+    unlink($stateFile);
+}
 
 if($argc>1){
     $am = new AsteriskManager();

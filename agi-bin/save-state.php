@@ -33,4 +33,9 @@ $data = [
     'TIME' => time()
 ];
 
-file_put_contents(ConnectorFMCConf::getCallDir()."/{$data['VI_CALL_ID']}", json_encode($data));
+// VI_CALL_ID is read from the VI-Call-ID response header, i.e. supplied by the remote side.
+// Without this check a header carrying ../ would write the state file outside CALL_DATA.
+$stateFile = ConnectorFMCConf::getCallDataFile((string)$data['VI_CALL_ID']);
+if ($stateFile !== null) {
+    file_put_contents($stateFile, json_encode($data));
+}

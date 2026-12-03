@@ -13,7 +13,6 @@ use MikoPBX\Common\Models\PbxSettings;
 use MikoPBX\Common\Models\PbxSettingsConstants;
 use MikoPBX\Common\Models\Sip;
 use MikoPBX\Core\System\Directories;
-use MikoPBX\Core\System\LogRotate;
 use MikoPBX\Core\System\PBX;
 use MikoPBX\Core\System\Processes;
 use MikoPBX\Core\System\SystemMessages;
@@ -258,6 +257,20 @@ class ConnectorFMCConf extends ConfigClass
         return dirname(__DIR__).'/db/CALL_DATA';
     }
 
+    /**
+     * Path to a call state file, or null when the id cannot name one.
+     * The id comes from a SIP response header (VI-Call-ID) or from an unauthenticated REST
+     * payload, so it has to be a single name inside CALL_DATA and never a path.
+     */
+    public static function getCallDataFile(string $id): ?string
+    {
+        if ($id === '' || $id === '.' || $id === '..'
+            || strpos($id, "\0") !== false || $id !== basename($id)) {
+            return null;
+        }
+        return self::getCallDir() . '/' . $id;
+    }
+
     public static function getB24UsersDir():string
     {
         return dirname(__DIR__).'/db/B24_USERS';
@@ -304,21 +317,42 @@ class ConnectorFMCConf extends ConfigClass
         $asteriskPath = Util::which('asterisk');
         $loggerPath   = Util::which('logger');
         $logFile      = self::getAsteriskLogDir() . '/' . $fileName;
+        $reloadCmd    = "$asteriskPath -C '$astConfPath' -rx 'logger reload'";
+
+        // Self-heal. A rotation whose reload failed leaves the writer on the renamed file and no
+        // $fileName at all (nocreate). logrotate then skips the section on every later run
+        // (missingok), so postrotate never fires again and the renamed file grows without limit.
+        // Reopen the channels here, before rotating, so that state cannot become permanent.
+        if (!file_exists($logFile)) {
+            $out = [];
+            $rc  = 0;
+            Processes::mwExec("$reloadCmd 2>&1", $out, $rc);
+            if ($rc !== 0) {
+                SystemMessages::sysLogMsg(
+                    self::SYSLOG_TAG,
+                    "Could not reopen $logFile before rotation: " . implode('; ', $out),
+                    LOG_WARNING
+                );
+            }
+        }
+
         // Without the reload the dedicated Asterisk keeps writing to the rotated file (nocreate).
         $reloadFailed = $loggerPath . ' -t ' . self::SYSLOG_TAG . ' '
             . escapeshellarg("asterisk logger reload failed after rotating $logFile");
+        // rotate 9, as the core keeps for its own logs: rotation runs hourly, so a small depth
+        // would leave only a few hours of history on a busy trunk.
         $text_config = "\"$logFile\" {
     nocreate
     nocopytruncate
     compress
     delaycompress
     start 0
-    rotate 3
+    rotate 9
     size 10M
     missingok
     noolddir
     postrotate
-        $asteriskPath -C '$astConfPath' -rx 'logger reload' > /dev/null 2> /dev/null || $reloadFailed
+        $reloadCmd > /dev/null 2> /dev/null || $reloadFailed
     endscript
 }";
         $varEtcDir = $di->getShared('config')->path('core.varEtcDir');
@@ -326,13 +360,8 @@ class ConnectorFMCConf extends ConfigClass
         file_put_contents($path_conf, $text_config);
 
         // Rotation by size needs no -f: logrotate rotates a file over its `size` on every run.
-        if (class_exists(LogRotate::class)) {
-            // Core since 2026-11-03: a state file of its own (#1375) and errors to syslog.
-            LogRotate::runInBackground($path_conf);
-            return;
-        }
-
-        // Older core: same two properties, spelled out here.
+        // A state file of its own: logrotate >= 3.16 locks it, and a shared one makes concurrent
+        // runs exit with code 3 and skip the rotation. Errors go to syslog, never to /dev/null.
         $statePath     = $varEtcDir . '/ModuleConnectorFMC_' . $fileName . '.status';
         $logrotatePath = Util::which('logrotate');
         $sh            = Util::which('sh');
