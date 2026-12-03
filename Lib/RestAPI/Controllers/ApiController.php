@@ -25,10 +25,15 @@ class ApiController extends ModulesControllerBase
     {
         $postData   = $this->request->getPost();
         SystemMessages::sysLogMsg("B24_REST", json_encode($_SERVER['REMOTE_ADDR']));
-        if($postData['event'] === 'ONVOXIMPLANTCALLSTART'){
-            $cid = $postData['data']['CALL_ID']??'';
-            $callDataFile = ConnectorFMCConf::getCallDir()."/$cid";
-            if(file_exists($callDataFile)){
+        if(($postData['event'] ?? '') === 'ONVOXIMPLANTCALLSTART'){
+            $cid = (string)($postData['data']['CALL_ID'] ?? '');
+            // The route is registered with NoAuth, so CALL_ID is attacker-controlled. It must name
+            // a file directly in CALL_DATA: resolve it and require the parent to be that directory,
+            // otherwise ../ in the id turns the unlink below into arbitrary file deletion.
+            $callDir      = realpath(ConnectorFMCConf::getCallDir());
+            $callDataFile = $cid === '' ? false : realpath(ConnectorFMCConf::getCallDir()."/$cid");
+            if($callDir !== false && $callDataFile !== false && is_file($callDataFile)
+                && dirname($callDataFile) === $callDir){
                 $call = json_decode(file_get_contents($callDataFile), true);
                 if(!empty($call['SRC_CHAN']) && !empty($call['DST_CHAN'])){
                     $am = new Manager();
